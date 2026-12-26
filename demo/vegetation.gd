@@ -2,12 +2,23 @@ extends Node3D
 
 const CELL = 7
 const RADIUS = 2
+const BORDER_CELL = 12
+const FIELD_CELL = 14
+const FIELD_RADIUS = 7
+const WILDFLOWERS = ["dandelion_01_c","celandine_01_a","shrub_03_c","flower_gazania_e"]
 const TURF = ["grass_bermuda_01_medium_c","grass_bermuda_01_medium_e","grass_bermuda_01_medium_f"]
 const TUFTS = ["grass_medium_01_tall_a","grass_medium_01_tall_c","grass_medium_02_a","grass_medium_01_small_b"]
 const SHRUBS = ["searsia_lucida_e","shrub_02_d","searsia_lucida_f","shrub_02_b"]
 const FLOWERS = ["flower_gazania_h","periwinkle_plant_03","celandine_01_b","flower_gazania_g","flower_heliophila_small"]
 var builder
 var plants
+var cards = {}
+var meadow_digest
+var field = {}
+var field_center
+var field_pending = []
+var spare_cells = {}
+var spare_field = {}
 var rng = RandomNumberGenerator.new()
 var seed_value
 var noise = FastNoiseLite.new()
@@ -19,7 +30,7 @@ var center
 var pending = []
 
 # Reuse Poly Haven's tuft atlas to fill the gaps between individual 3D blades.
-func turf_patch(material):
+func turf_patch(material, distant=false):
 	var surface = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var boxes = [Rect2(28,889,177,112),Rect2(249,911,255,97),Rect2(589,890,214,129)]
@@ -33,32 +44,19 @@ func turf_patch(material):
 	var blades = ShaderMaterial.new()
 	blades.shader = preload("res://blades.gdshader")
 	blades.set_shader_parameter("atlas",material.albedo_texture)
+	blades.set_shader_parameter("distant",distant)
 	surface.set_material(blades)
 	return surface.commit()
 
-func setup(owner_node, ground, meshes, world_seed):
+func setup(owner_node, ground, meshes, world_seed, digest):
 	builder = owner_node
 	plants = meshes
+	meadow_digest = digest
 	seed_value = int(world_seed)
 	noise.seed = seed_value
 	noise.frequency = .27
-	# Runtime glTF imports contain only the full-size image. Build each mip chain once.
-	var prepared = {}
-	for mesh in plants.values():
-		for i in mesh.get_surface_count():
-			var material = mesh.surface_get_material(i)
-			for texture in [material.albedo_texture,material.normal_texture,material.ao_texture]:
-				if texture and not prepared.has(texture):
-					var image = texture.get_image()
-					if not image.has_mipmaps():
-						if texture == material.albedo_texture and image.get_format() == Image.FORMAT_RGBA8:
-							image.fix_alpha_edges()
-						image.generate_mipmaps(texture == material.normal_texture)
-						texture.set_image(image)
-					prepared[texture] = true
-			if material.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
-				material.alpha_scissor_threshold = .22
 	plants["turf"] = turf_patch(plants["grass_medium_01_small_b"].surface_get_material(0))
+	plants["distant_turf"] = turf_patch(plants["grass_medium_01_small_b"].surface_get_material(0),true)
 	var surface = ShaderMaterial.new()
 	surface.shader = preload("res://turf.gdshader")
 	for key in ["lawn","leafy_grass","grass_ground"]:
@@ -114,6 +112,20 @@ func border(groups, p):
 	for i in 32:
 		scatter(groups,choose(TUFTS),around(p,1.9),rng.randf_range(.8,1.65),.19)
 
+func batch_border(key, transforms):
+	# A single species can span the entire avenue. Cull it one patch at a time.
+	var patches = {}
+	for transform in transforms:
+		var p = transform.origin
+		var id = Vector2i(floori(p.x/BORDER_CELL),floori(p.z/BORDER_CELL))
+		if not patches.has(id):
+			patches[id] = []
+		patches[id].append(transform)
+	var mesh = plants[key]
+	var small = mesh.get_aabb().size.y < .6
+	for patch in patches.values():
+		builder.batch_lod(borders,mesh,cards.get(key),patch,24 if small else 48)
+
 func populate(objects):
 	exclusions.clear()
 	for o in objects.values():
@@ -155,22 +167,35 @@ func populate(objects):
 				border(groups,around(trunk,1.45))
 				for i in 5:
 					scatter(groups,choose(["fern_02_b","grass_medium_02_e"]),around(trunk,1.2),rng.randf_range(.74,1.3),.45)
-	stats = {"surfaces":3,"border_plants":0,"species_groups":groups.size()}
+	var species = groups.keys()
+	for key in WILDFLOWERS + SHRUBS:
+		if not species.has(key):
+			species.append(key)
+	if not cards.has_all(species):
+		cards = builder.Impostors.build(self,plants,species,meadow_digest,128)
+	stats = {"surfaces":3,"border_plants":0,"species_groups":groups.size(),"impostors":cards.size(),
+		"field_radius":FIELD_CELL*FIELD_RADIUS,"field_plants":0}
 	for key in groups:
-		builder.batch_instances(borders,plants[key],groups[key])
+		batch_border(key,groups[key])
 		stats.border_plants += groups[key].size()
-	for tile in cells.values():
-		tile.free()
-	cells.clear()
+	for tiles in [cells,spare_cells,field,spare_field]:
+		for tile in tiles.values():
+			tile.free()
+		tiles.clear()
+	field_center = null
 	center = null
 	update_cells()
 
 func grow_cell(id):
+	if spare_cells.has(id):
+		cells[id] = spare_cells[id]
+		spare_cells.erase(id)
+		cells[id].show()
+		return
 	rng.seed = seed_value+hash(id)
 	var tile = Node3D.new()
 	var groups = {}
 	var origin = Vector3(id.x*CELL,0,id.y*CELL)
-	var density = noise.get_noise_2d(origin.x,origin.z)
 	var count = 0
 	for i in 2100:
 		var p = origin+Vector3(rng.randf()*CELL,0,rng.randf()*CELL)
@@ -182,13 +207,6 @@ func grow_cell(id):
 			scatter(groups,choose(TURF),p,size,.07)
 		else:
 			scatter(groups,"turf",p,size,.115)
-	for i in 4:
-		var patch = origin+Vector3(rng.randf()*CELL,0,rng.randf()*CELL)
-		var flower = choose(["dandelion_01_c","celandine_01_a","shrub_03_c","flower_gazania_e"])
-		for j in rng.randi_range(3,8):
-			scatter(groups,flower,around(patch,.85),rng.randf_range(.88,1.4),.19)
-	if density > .15 and origin.length() > 34:
-		scatter(groups,choose(SHRUBS),origin+Vector3(3,0,3),1.15,.85)
 	add_child(tile)
 	for key in groups:
 		var batch = builder.batch_instances(tile,plants[key],groups[key])
@@ -199,11 +217,74 @@ func grow_cell(id):
 	tile.set_meta("count",count)
 	cells[id] = tile
 
+func grow_field(id):
+	if spare_field.has(id):
+		field[id] = spare_field[id]
+		spare_field.erase(id)
+		field[id].show()
+		stats.field_plants += field[id].get_meta("count")
+		return
+	rng.seed = seed_value+hash(id)+100003
+	var tile = Node3D.new()
+	var origin = Vector3(id.x*FIELD_CELL,0,id.y*FIELD_CELL)
+	var groups = {}
+	for i in 520:
+		var p = origin+Vector3(rng.randf(),0,rng.randf())*FIELD_CELL
+		scatter(groups,"distant_turf",p,rng.randf_range(1.2,2.4),.36)
+	var flower = choose(WILDFLOWERS)
+	for i in 16:
+		var patch = origin+Vector3(rng.randf(),0,rng.randf())*FIELD_CELL
+		for j in rng.randi_range(3,8):
+			scatter(groups,flower,around(patch,.85),rng.randf_range(.88,1.4),.19)
+	if noise.get_noise_2d(origin.x,origin.z) > .15 and origin.length() > 34:
+		scatter(groups,choose(SHRUBS),origin+Vector3(7,0,7),1.15,.85)
+	add_child(tile)
+	var count = 0
+	for key in groups:
+		if key == "distant_turf":
+			var batch = builder.batch_instances(tile,plants[key],groups[key])
+			batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		else:
+			builder.batch_lod(tile,plants[key],cards.get(key),groups[key],22)
+		count += groups[key].size()
+	tile.set_meta("count",count)
+	stats.field_plants += count
+	field[id] = tile
+
+func park_tile(id, active, spare, capacity):
+	# Keep a couple of rows for walking back across a cell boundary.
+	var tile = active[id]
+	active.erase(id)
+	tile.hide()
+	spare[id] = tile
+	if spare.size() > capacity:
+		var oldest = spare.keys()[0]
+		spare[oldest].free()
+		spare.erase(oldest)
+
+func update_field(current):
+	if field_center == current:
+		return
+	field_center = current
+	field_pending.clear()
+	var area = Rect2i(current-Vector2i.ONE*FIELD_RADIUS,Vector2i.ONE*(FIELD_RADIUS*2+1))
+	for id in field.keys():
+		if not area.has_point(id):
+			stats.field_plants -= field[id].get_meta("count")
+			park_tile(id,field,spare_field,32)
+	for x in range(area.position.x,area.end.x):
+		for z in range(area.position.y,area.end.y):
+			var id = Vector2i(x,z)
+			if not field.has(id):
+				field_pending.append(id)
+	field_pending.sort_custom(func(a,b): return a.distance_squared_to(current) > b.distance_squared_to(current))
+
 func update_cells():
 	var camera = get_viewport().get_camera_3d()
 	if not camera:
 		return
 	var p = camera.global_position
+	update_field(Vector2i(floori(p.x/FIELD_CELL),floori(p.z/FIELD_CELL)))
 	var current = Vector2i(floori(p.x/CELL),floori(p.z/CELL))
 	if current == center:
 		return
@@ -213,8 +294,7 @@ func update_cells():
 	var active = Rect2i(center-Vector2i.ONE*RADIUS,Vector2i.ONE*(RADIUS*2+1))
 	for id in cells.keys():
 		if not active.has_point(id):
-			cells[id].free()
-			cells.erase(id)
+			park_tile(id,cells,spare_cells,12)
 	for x in range(active.position.x,active.end.x):
 		for z in range(active.position.y,active.end.y):
 			var id = Vector2i(x,z)
@@ -231,7 +311,12 @@ func count_plants():
 		stats.local_plants += tile.get_meta("count")
 
 func _process(_delta):
+	if stats.is_empty():
+		return
 	update_cells()
 	if not pending.is_empty():
 		grow_cell(pending.pop_back())
 		count_plants()
+	else:
+		for i in mini(3,field_pending.size()):
+			grow_field(field_pending.pop_back())

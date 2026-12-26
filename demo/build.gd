@@ -8,6 +8,7 @@ const ANGLE = {"south":0.0, "north":PI, "east":PI/2, "west":-PI/2}
 var palette = {}
 var blocks = {}
 var asset_root = ""
+var cache = preload("res://model_cache.gd").new()
 var bench_info = {}
 var grass_used = false
 var rng = RandomNumberGenerator.new()
@@ -15,6 +16,9 @@ var forest = []
 var woodland
 var meadow
 var tree_meshes = {}
+var tree_cards = {}
+const FOREST_SHAPES = ["fir_sapling_medium_a","fir_sapling_medium_b","fir_sapling_medium_c"]
+const Impostors = preload("res://impostors.gd")
 var tree_digest = ""
 var tree_info = {}
 
@@ -22,21 +26,15 @@ func load_trees(asset):
 	if tree_digest == asset.sha256:
 		return true
 	var meshes = load_pack("models/trees.glb",asset)
-	if not meshes.has_all(["fir_sapling_medium_a","fir_sapling_medium_b","fir_sapling_medium_c"]):
+	if not meshes.has_all(FOREST_SHAPES):
 		return false
 	tree_meshes = meshes
 	tree_digest = asset.sha256
+	tree_cards = Impostors.build(self,meshes,FOREST_SHAPES.duplicate(),tree_digest,384)
 	return true
 
 func load_pack(relative,asset):
-	var path = asset_root.path_join(relative)
-	if not FileAccess.file_exists(path) or FileAccess.get_sha256(path) != asset.sha256:
-		return {}
-	var doc = GLTFDocument.new()
-	var state = GLTFState.new()
-	if doc.append_from_file(path,state) != OK:
-		return {}
-	var library = doc.generate_scene(state)
+	var library = cache.instance(asset_root.path_join(relative),asset.sha256)
 	if not library:
 		return {}
 	var meshes = {}
@@ -46,7 +44,7 @@ func load_pack(relative,asset):
 			var mat = mesh.surface_get_material(i)
 			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
-				mat.alpha_scissor_threshold = .27
+				mat.alpha_scissor_threshold = .22 if relative == "models/meadow.glb" else .27
 				mat.backlight_enabled = true
 				mat.backlight = Color(.18,.23,.09)
 		meshes[str(model.name)] = mesh
@@ -65,20 +63,31 @@ func batch_instances(parent, mesh, transforms):
 	parent.add_child(instance)
 	return instance
 
+func batch_lod(parent, mesh, card, transforms, distance):
+	var detail = batch_instances(parent,mesh,transforms)
+	if card:
+		var proxy = batch_instances(parent,card,transforms)
+		proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		proxy.visibility_range_begin = distance
+		proxy.visibility_range_begin_margin = 2
+		# The full mesh draws only while its distant replacement is too close.
+		detail.visibility_parent = detail.get_path_to(proxy)
+	return detail
+
 func natural_grove(positions):
 	# Group by spatial cell as well as shape for frustum culling.
 	var cells = {}
-	var shapes = ["fir_sapling_medium_a","fir_sapling_medium_b","fir_sapling_medium_c"]
 	for p in positions:
-		var shape = posmod(roundi(p.x*13+p.z*31),shapes.size())
-		var cell = Vector3i(floori(p.x/80),shape,floori(p.z/80))
+		var shape = posmod(roundi(p.x*13+p.z*31),FOREST_SHAPES.size())
+		var cell = Vector3i(floori(p.x/64),shape,floori(p.z/64))
 		if not cells.has(cell):
 			cells[cell] = []
-		var scale_factor = p.y/tree_meshes[shapes[shape]].get_aabb().size.y
+		var scale_factor = p.y/tree_meshes[FOREST_SHAPES[shape]].get_aabb().size.y
 		var rotation = Basis(Vector3.UP,p.x+p.z).scaled(Vector3.ONE*scale_factor)
 		cells[cell].append(Transform3D(rotation,Vector3(p.x,0,p.z)))
 	for cell in cells:
-		batch_instances(woodland,tree_meshes[shapes[cell.y]],cells[cell])
+		var key = FOREST_SHAPES[cell.y]
+		batch_lod(woodland,tree_meshes[key],tree_cards.get(key),cells[cell],135)
 
 func paint(color):
 	if not palette.has(color):
@@ -171,7 +180,7 @@ func clear_build_sites(objects):
 	else:
 		grove(woodland,positions)
 	tree_info = {"requested":expected,"loaded":loaded,"models":models.size(),
-		"woodland":positions.size() if loaded else 0}
+		"woodland":positions.size() if loaded else 0,"impostors":tree_cards.size() if loaded else 0}
 	if meadow:
 		meadow.populate(objects)
 
@@ -232,7 +241,7 @@ func landscape(parent, land):
 		if not meshes.is_empty():
 			meadow = preload("res://vegetation.gd").new()
 			parent.add_child(meadow)
-			meadow.setup(self,ground,meshes,land.seed)
+			meadow.setup(self,ground,meshes,land.seed,land.meadow_asset.sha256)
 			grass_used = true
 	if not grass_used:
 		base_grass(ground)
@@ -403,11 +412,9 @@ func road(root,o):
 
 func bench(root, o):
 	var path = asset_root.path_join("models/bench.glb")
-	var doc = GLTFDocument.new()
-	var state = GLTFState.new()
+	var model = cache.instance(path,o.asset.sha256)
 	bench_info = {"loaded":false}
-	if FileAccess.file_exists(path) and FileAccess.get_sha256(path) == o.asset.sha256 and doc.append_from_file(path,state) == OK:
-		var model = doc.generate_scene(state)
+	if model:
 		root.add_child(model)
 		var bounds = AABB()
 		var mats = []
