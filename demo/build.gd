@@ -127,6 +127,7 @@ func ridge(parent):
 	terrain.generate_normals()
 	var mountain = mesh_at(parent,terrain.commit(),Vector3.ZERO,"ffffff")
 	mountain.material_override.vertex_color_use_as_albedo = true
+	mountain.material_override.vertex_color_is_srgb = true
 
 func avenue_tree(parent,p,h):
 	cylinder(parent,p+Vector3.UP*h*.31,.19,.103,h*.62,"68503b")

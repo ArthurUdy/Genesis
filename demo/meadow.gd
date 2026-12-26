@@ -187,13 +187,16 @@ func _input(event):
 		player.rotation.y -= event.relative.x*.0025
 		camera.rotation.x = clamp(camera.rotation.x-event.relative.y*.0025,-1.53,1.53)
 	if event is InputEventKey and event.pressed and not event.echo:
-		match event.keycode:
-			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-			KEY_R: home()
-			KEY_F:
-				flying = not flying
-				player.velocity = Vector3.ZERO
-		update_label()
+		handle_key(event.keycode)
+
+func handle_key(key):
+	match key:
+		KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		KEY_R: home()
+		KEY_F:
+			flying = not flying
+			player.velocity = Vector3.ZERO
+	update_label()
 
 func _physics_process(delta):
 	if testing:
@@ -202,10 +205,14 @@ func _physics_process(delta):
 	for pair in [[KEY_W,Vector3.FORWARD],[KEY_S,Vector3.BACK],[KEY_A,Vector3.LEFT],[KEY_D,Vector3.RIGHT]]:
 		if Input.is_physical_key_pressed(pair[0]):
 			dir += pair[1]
-	var speed = 8.2 if Input.is_key_pressed(KEY_SHIFT) else 3.6
+	var lift = int(Input.is_key_pressed(KEY_E))-int(Input.is_key_pressed(KEY_Q))
+	travel(dir,lift,Input.is_key_pressed(KEY_SHIFT),delta)
+
+func travel(dir,lift,fast,delta):
+	var speed = 8.2 if fast else 3.6
 	if flying:
 		dir = camera.global_basis*dir
-		dir.y += int(Input.is_key_pressed(KEY_E))-int(Input.is_key_pressed(KEY_Q))
+		dir.y += lift
 		player.position += dir.normalized()*delta*speed*2.5
 		player.position.y = clamp(player.position.y,.02,190)
 	else:
@@ -224,6 +231,12 @@ func walk(motion,delta):
 func physical_checks():
 	var start = player.transform
 	var checks = {}
+	handle_key(KEY_F)
+	for tick in 60:
+		travel(Vector3.ZERO,1,true,1.0/60)
+	checks["flight_height"] = player.position.y
+	handle_key(KEY_R)
+	checks["reset"] = not flying and player.position.is_equal_approx(start.origin)
 	for key in ["entry","wall","bench"]:
 		var x = {"entry":0,"wall":1.57,"bench":2.8}[key]
 		player.position = Vector3(x,.09,7.8)
@@ -251,7 +264,7 @@ func command(action):
 			"front":[Vector3(6.8,5.15,18.1),Vector3(0,3.45,1.6)],
 			"inside":[Vector3(-2.7,1.81,-2.68),Vector3(.85,1.48,4.6)],
 			"overview":[Vector3(22,24,37),Vector3(3,0,6)],
-			"bench":[Vector3(4.7,1.5,8.1),Vector3(2.25,.86,4.53)],
+			"bench":[Vector3(1.15,1.43,7.65),Vector3(2.44,.84,4.88)],
 			"plain":[Vector3(0,14,25),Vector3(0,3,-32)]}
 		if action.view in views:
 			var pair = views[action.view]

@@ -33,6 +33,19 @@ def verify(key):
     return entry
 
 
+def bench_reference(folder):
+    private = folder / "assets/manifest.json"
+    if private.is_file():
+        entry = read(private).get("bench")
+        model = private.parent / "models/bench.glb"
+        if entry and model.is_file() and sha(model) == entry["sha256"]:
+            return entry
+    try:
+        return verify("bench")
+    except ValueError:
+        return read(ROOT / "asset-manifest.json")["bench"]
+
+
 def search(text):
     local = [k for k in catalog() if text.lower() in k]
     try:

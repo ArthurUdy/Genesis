@@ -69,16 +69,22 @@ def snapshot(folder, tag="manual"):
             dst = temp / "source" / path.relative_to(ROOT)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, dst)
-    atomic(temp / "assets.json", assets.catalog())
+    local = folder / "assets/manifest.json"
+    catalog = read(local) if local.is_file() else assets.catalog()
+    atomic(temp / "assets.json", catalog)
     # Include the exact GLB, even if a future Blender export changes its bytes.
-    for key in ("bench", assets.GRASS):
-        try:
-            ref = assets.verify(key)
-        except ValueError:
+    for key, relative in (("bench", "models/bench.glb"), (assets.GRASS, "textures/aerial_grass_rock.jpg")):
+        ref = catalog.get(key)
+        if not ref:
             continue
-        dest_file = temp / "assets" / ref["path"]
+        if ref["path"] != relative:
+            raise ValueError("资产清单路径与生成器不匹配")
+        source = (local.parent if local.is_file() else ASSETS) / relative
+        if not source.is_file() or sha(source) != ref["sha256"]:
+            continue
+        dest_file = temp / "assets" / relative
         dest_file.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ASSETS / ref["path"], dest_file)
+        shutil.copyfile(source, dest_file)
     info = dict(world=folder.name, version=data["version"], git=git("rev-parse", "HEAD"),
                 changes=git("status", "--porcelain"), created=now.isoformat(),
                 files={p.relative_to(temp).as_posix(): sha(p) for p in temp.rglob("*") if p.is_file()})
@@ -125,7 +131,7 @@ def create(folder, baseline=False):
         data = fresh()
         if baseline:
             for op in read(ROOT / "baseline.json"):
-                scene.apply(data, op)
+                scene.apply(data, op, folder)
         scene.validate(data["state"])
         atomic(folder / "world.json", encode(data))
         daily(folder, data)
@@ -160,7 +166,7 @@ def transaction(folder, ops, expected=None, request=None, preview=False, fingerp
             raise ValueError("请将撤销或重做与建造分开")
         old = deepcopy(data["state"])
         for op in ops:
-            scene.apply(data, op)
+            scene.apply(data, op, folder)
         scene.validate(data["state"])
         if not kinds & {"undo", "redo"} and old != data["state"]:
             data["undo"].append(old)

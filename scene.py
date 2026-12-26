@@ -153,7 +153,7 @@ def make_road(uid, h, options):
                "asphalt", h["facing"], h["id"], tree_positions=trees, **params)
 
 
-def apply(data, op):
+def apply(data, op, folder):
     check(op)
     state = data["state"]
     objects = state["objects"]
@@ -212,6 +212,6 @@ def apply(data, op):
     if kind == "road":
         objects[uid] = make_road(uid, h, {**objects.get(uid, {}), **op})
     elif kind == "bench":
-        asset = assets.verify("bench")
+        asset = assets.bench_reference(folder)
         objects[uid] = obj(uid, h["alias"] + "木椅", kind, point(h, 5.15, 2.8), [1.8, .9, .56],
                            "oak/steel", h["facing"], h["id"], asset=asset)

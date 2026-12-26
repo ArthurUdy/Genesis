@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from common import ROOT, RUNS, CFG, atomic, lock, read, sha
+from common import ROOT, RUNS, atomic, lock, sha
 import runtime
 import store
 
@@ -89,7 +89,8 @@ def shot(session, tag, angle):
 def check_physics(session):
     probe = runtime.command(session, "physics")
     checks = probe["checks"]
-    require(all(v[3] for v in checks.values()), "地面碰撞")
+    require(checks["reset"] and checks["flight_height"] > 20, "飞行与复位")
+    require(all(checks[key][3] for key in ["entry","wall","bench"]), "地面碰撞")
     require(checks["entry"][2] < 2 and .12 < checks["entry"][1] < .2, "无法从门进入")
     require(4.25 < checks["wall"][2] < 4.45, "穿墙")
     require(5.6 < checks["bench"][2] < 5.85, "长椅碰撞")
@@ -113,6 +114,13 @@ def reject_cases(folder, session):
     with lock(folder / "write.lock"):
         failures.append(cli(name,"undo",fail=True)["error"])
     require(sha(path) == digest, "失败操作改动了世界")
+    cardinal = name + "-east"
+    cli(cardinal,"new")
+    cli(cardinal,"house","--facing","east","--x","3","--z","11")
+    rotated = cli(cardinal,"road","--direction","ns","--length","60","--spacing","8")
+    road = rotated["objects"]["road-0002"]
+    require(road["position"] == [17,0,11] and len(road["tree_positions"]) == 12, "朝东门前的南北路")
+    require(all(abs(x-17) == 5 and abs(z-11) >= 8 for x,_,z in road["tree_positions"]), "旋转后树列净空")
     corrupt = store.directory(name + "-damaged")
     atomic(corrupt / "world.json", path.read_bytes()[:-9])
     before = sha(corrupt / "world.json")
