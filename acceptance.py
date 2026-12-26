@@ -1,0 +1,213 @@
+"""Black-box CLI exercises plus live Godot probes in disposable named worlds."""
+from datetime import datetime
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+from common import ROOT, RUNS, CFG, atomic, lock, read, sha
+import runtime
+import store
+
+STEPS = [
+    ("plain", ["plain"], "创建一平方公里的开阔平原，远处有山。"),
+    ("before", ["house","--floors","2","--facing","south","--balcony","1"],
+     "在平原中央建一栋两层住宅，门朝南，二楼阳台深一米。"),
+    ("after", ["edit","--target","selected","--roof","red","--extend","2"],
+     "把刚才那栋房子的屋顶改成红色，阳台再向外延伸两米。"),
+    ("road", ["road","--direction","ew","--gap","10","--width","6","--trees","on"],
+     "在门前十米处修一条东西向、六米宽的路，两侧种树。"),
+    ("bench", ["bench"], "在门旁放一张木长椅。"),
+    ("undo", ["undo"], "撤销刚才的操作。"),
+    ("redo", ["redo"], "重做。"),
+    ("save", ["save"], "保存世界。")
+]
+
+
+def require(ok, reason):
+    if not ok:
+        raise AssertionError(reason)
+
+
+def cli(name, *args, fail=False):
+    proc = subprocess.run([sys.executable, "-X", "utf8", ROOT / "world.py", "--json",
+                           "--world", name, *args], capture_output=True, encoding="utf8", timeout=90)
+    require((proc.returncode != 0) == fail, f"{name} {args} {proc.stderr} {proc.stdout[:350]}")
+    result = json.loads(proc.stdout)
+    require(("error" in result) == fail, str(args))
+    return result
+
+
+def check_step(key, objects, saved):
+    require(objects["land"]["size"] == [1000,.2,1000], "平原尺寸")
+    if key == "plain":
+        require(len(objects) == 1, "平原初始对象")
+        return "1000 × 1000 m"
+    home = objects["house-0001"]
+    require(home["floors"] == 2 and home["facing"] == "south" and home["position"] == [0,0,0], "住宅参数")
+    if key == "before":
+        require(home["balcony"] == 1 and home["roof"] == "slate", "初始阳台")
+        return "两层、朝南、阳台 1 m"
+    require(home["balcony"] == 3 and home["roof"] == "red", "增量与屋顶")
+    if key == "after":
+        return "同一 ID、红顶、阳台 3 m"
+    road = objects["road-0002"]
+    require(road["position"] == [0,0,14] and road["width"] == 6 and road["direction"] == "ew", "道路中心")
+    require(len(road["tree_positions"]) == 28 and all(
+        abs(x) >= 10 and abs(z - 14) == 5 for x, _, z in road["tree_positions"]), "树列净空")
+    if key == "road":
+        return "门前 10 m，路宽 6 m，28 棵树避让入口"
+    if key == "undo":
+        require(objects == saved["road"], "撤销必须只影响长椅")
+        return "仅移除长椅"
+    require(objects["bench-0003"]["asset"]["url"] == "project:bench.py", "缺少长椅来源")
+    if key in ("redo","save"):
+        require(objects == saved["bench"], "重做或保存改变了核心对象")
+    return "长椅 ID、引用及其余对象一致"
+
+
+def stop(proc, session):
+    if proc.poll() is None:
+        runtime.command(session, "close")
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            raise
+    log = (session / "godot.log").read_text(encoding="utf8")
+    require(proc.returncode == 0 and "ERROR:" not in log, log[-1200:])
+
+
+def shot(session, tag, angle):
+    result = runtime.command(session, "capture", angle)
+    file = session / (tag + ".png")
+    Path(result["screenshot"]).replace(file)
+    require(file.stat().st_size > 40000, "截图为空")
+    return str(file)
+
+
+def check_physics(session):
+    probe = runtime.command(session, "physics")
+    checks = probe["checks"]
+    require(all(v[3] for v in checks.values()), "地面碰撞")
+    require(checks["entry"][2] < 2 and .12 < checks["entry"][1] < .2, "无法从门进入")
+    require(4.25 < checks["wall"][2] < 4.45, "穿墙")
+    require(5.6 < checks["bench"][2] < 5.85, "长椅碰撞")
+    bench = probe["bench"]
+    require(bench["loaded"] and len(bench["materials"]) == 2 and abs(bench["bottom"]) < .01, "GLB 材质或悬空")
+    require(all(abs(x-y) < .01 for x,y in zip(bench["size"], [1.8,.9,.56])), "长椅比例")
+    return probe
+
+
+def reject_cases(folder, session):
+    name = folder.name
+    path = folder / "world.json"
+    digest = sha(path)
+    batch = session / "invalid.json"
+    atomic(batch, [{"op":"edit","target":"主宅","roof":"green"},{"op":"road","target":"主宅","width":23}])
+    cases = [["road","--target","主宅","--width","23"], ["edit","--roof","green"],
+             ["edit","--roof","green","--target","主宅","--expect","1"],
+             ["house","--x","499"], ["house"], ["ask","把房子复制到任意路径"], ["apply",batch],
+             ["edit","--target","主宅","--extend","1","--request","after"]]
+    failures = [cli(name,*args,fail=True)["error"] for args in cases]
+    with lock(folder / "write.lock"):
+        failures.append(cli(name,"undo",fail=True)["error"])
+    require(sha(path) == digest, "失败操作改动了世界")
+    corrupt = store.directory(name + "-damaged")
+    atomic(corrupt / "world.json", path.read_bytes()[:-9])
+    before = sha(corrupt / "world.json")
+    failures.append(cli(corrupt.name,"undo",fail=True)["error"])
+    require(sha(corrupt / "world.json") == before, "损坏的存档被覆盖")
+    return failures
+
+
+def pipeline(base, name, chinese, window):
+    session = base / ("rules" if chinese else "cli")
+    folder = store.directory(name)
+    cli(name,"new")
+    proc, initial = runtime.launch(folder,session,True,not window)
+    steps, saved = [], {}
+    report = dict(world=name, initial=initial, steps=steps)
+    try:
+        for index,(key,command,text) in enumerate(STEPS,1):
+            args = ["ask",text] if chinese else command
+            args += ["--request",key,"--expect",str(index-1)]
+            if key == "after":
+                original = sha(folder / "world.json")
+                preview = cli(name,*args,"--preview")
+                require(preview["preview"] and sha(folder / "world.json") == original, "预览发生写入")
+            result = cli(name,*args)
+            if chinese:
+                require(result["mode"] == "规则模式", "中文入口错误")
+            require(result["version"] == index, "场景版本错误")
+            if key == "after":
+                retry = cli(name,*args)
+                require(retry["duplicate"] and retry["version"] == index and
+                        retry["objects"] == preview["objects"], "重试重复应用了增量")
+            saved[key] = result["objects"]
+            assertion = check_step(key,saved[key],saved)
+            receipt = runtime.wait_file(session / "receipt.json",lambda r: r["version"] == index,proc)
+            require(set(receipt["nodes"]) == set(saved[key]), "渲染对象不一致")
+            require(receipt["nodes"]["land"] == initial["nodes"]["land"] and
+                    receipt["camera"] == initial["camera"] and receipt["player"] == initial["player"],
+                    "热更新重置了场景或角色")
+            item = dict(command=args, version=index, ids=list(saved[key]), assertion=assertion, changed=receipt["changed"])
+            if window:
+                angle = {"plain":"plain","road":"overview","bench":"bench"}.get(key,"front")
+                item["screenshot"] = shot(session,key,angle)
+            steps.append(item)
+            atomic(session / "report.json",report)
+        report["physics"] = check_physics(session)
+        if window:
+            report["inside"] = shot(session,"inside","inside")
+        if chinese:
+            both = cli(name,"ask","撤销刚才的操作，再重做。")
+            require(both["objects"] == saved["save"], "复合撤销重做")
+        second = cli(name,"house","--alias","东宅","--x","24","--z","-6")
+        before = runtime.wait_file(session / "receipt.json",lambda r: r["version"] == second["version"],proc)
+        edited = cli(name,"edit","--target","东宅","--roof","green")
+        after = runtime.wait_file(session / "receipt.json",lambda r: r["version"] == edited["version"],proc)
+        require(after["changed"] == ["house-0004"] and all(
+            before["nodes"][k] == after["nodes"][k] for k in saved["save"]), "无关物体发生重建")
+        require(all(edited["objects"][k] == v for k,v in saved["save"].items()), "局部编辑影响其他对象")
+        report["local_edit"] = after
+        if window:
+            report["overview"] = shot(session,"two-houses","overview")
+        report["rejections"] = reject_cases(folder,session)
+    finally:
+        stop(proc,session)
+    reopened, receipt = runtime.launch(folder,session / "reopened",True,not window)
+    try:
+        require(cli(name,"show")["objects"] == edited["objects"] and receipt["bench"]["loaded"]
+                and set(receipt["nodes"]) == set(edited["objects"]), "重启不一致")
+        report["reopened"] = receipt
+    finally:
+        stop(reopened,session / "reopened")
+    snap = cli(name,"snapshot","--milestone")["path"]
+    restored = store.directory(name + "-restore")
+    restored_state = cli(restored.name,"restore",snap)
+    require(restored_state["objects"] == edited["objects"] and
+            sha(restored / "world.json") == sha(folder / "world.json"), "恢复校验失败")
+    check, receipt = runtime.launch(restored,session / "restored",True,True)
+    stop(check,session / "restored")
+    require(receipt["bench"]["loaded"] and receipt["version"] == edited["version"], "恢复后无法加载资产")
+    report.update(snapshot=snap, restored=str(restored))
+    missing = session / "missing"
+    missing.mkdir()
+    check, receipt = runtime.launch(restored,session / "fallback",True,True,missing)
+    stop(check,session / "fallback")
+    require(not receipt["bench"]["loaded"] and not receipt["grass"] and
+            sha(restored / "world.json") == sha(folder / "world.json"), "缺失资产回退出错")
+    report["fallback"] = receipt
+    atomic(session / "report.json",report)
+    return dict(name=name, steps=len(steps), path=str(session / "report.json"), snapshot=snap,
+                rejected=len(report["rejections"]), restored=str(restored))
+
+
+def run(window=False):
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    base = RUNS / stamp
+    results = []
+    for mode in ("cli","rules"):
+        results.append(pipeline(base,mode+"-"+stamp,mode=="rules",window))
+    return dict(window=window, runs=results)

@@ -1,0 +1,8 @@
+[
+  {"op":"plain"},
+  {"op":"house","alias":"主宅","floors":2,"facing":"south","roof":"red","balcony":3},
+  {"op":"road","direction":"ew","width":6,"gap":10,"length":160,"spacing":10,"trees":true},
+  {"op":"bench"},
+  {"op":"house","alias":"东宅","x":24,"z":-6,"floors":2,"roof":"slate","facing":"south","balcony":1},
+  {"op":"select","target":"主宅"}
+]
