@@ -1,0 +1,19 @@
+{
+  "bench": {
+    "path": "models/bench.glb",
+    "sha256": "058aa599005f2865b89a393f72da476eefff10de595b4df74e894b373178a9ee",
+    "url": "project:bench.py",
+    "license": "本项目原创",
+    "version": "7118b0f976acebd4745b3f389e2d6379aee255cfd7cad61cd8155ce9ede48e84",
+    "spec": "GLB 1.8 × 0.9 × 0.56 m / oak + steel"
+  },
+  "aerial_grass_rock": {
+    "path": "textures/aerial_grass_rock.jpg",
+    "sha256": "57b8041bfe0d0f01430e4dbaad45e7ddddf0a9fc97317f90dbc51f7b0d9e1b5d",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/aerial_grass_rock/aerial_grass_rock_diff_1k.jpg",
+    "license": "CC0-1.0",
+    "spec": "Diffuse 1K JPEG",
+    "version": "e920ce36afd0abff000b8366d3d768d3",
+    "source": "https://polyhaven.com/a/aerial_grass_rock"
+  }
+}

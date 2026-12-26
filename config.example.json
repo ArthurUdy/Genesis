@@ -1,0 +1,11 @@
+{
+  "assets": "../Genesis-Assets",
+  "backups": "../Genesis-Backups",
+  "worlds": "worlds",
+  "godot": ".tools/godot/Godot_v4.8-stable_win64.exe",
+  "blender": ".tools/blender/blender-4.5.9-windows-x64/blender.exe",
+  "whisper": ".tools/whisper/Release/whisper-cli.exe",
+  "ollama": ".tools/ollama/ollama.exe",
+  "model": "qwen3:4b-instruct",
+  "default_world": "宅地"
+}

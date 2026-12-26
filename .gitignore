@@ -1,0 +1,15 @@
+.stage/
+.tools/
+.venv/
+.godot/
+__pycache__/
+*.pyc
+local.json
+worlds/
+runs/
+*.log
+.env*
+*.bin
+*.glb
+*.zip
+build/
