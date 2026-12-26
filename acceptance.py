@@ -217,6 +217,15 @@ def pipeline(base, name, chinese, window):
             atomic(session / "report.json",report)
         report["physics"] = check_physics(session)
         if window:
+            metrics = runtime.command(session, "status")
+            require(metrics["fps"] > 0, "帧率读数缺失")
+            for field in ("cpu_percent", "gpu_percent"):
+                value = metrics[field]
+                if field == "gpu_percent" and not metrics["device"].startswith("NVIDIA"):
+                    require(value is None, "未支持的显卡应显示缺测")
+                else:
+                    require(isinstance(value, (int, float)) and 0 <= value <= 100, f"{field} 读数异常")
+            report["hud"] = shot(session,"hud","hud")
             report["inside"] = shot(session,"inside","inside")
         if chinese:
             both = cli(name,"ask","撤销刚才的操作，再重做。")

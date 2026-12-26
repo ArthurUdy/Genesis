@@ -1,4 +1,5 @@
 import subprocess
+import sys
 import time
 from uuid import uuid4
 
@@ -25,7 +26,7 @@ def wait_file(path, accept, proc=None, timeout=35):
 def launch(folder, session, testing=False, headless=False, asset_root=None):
     data = load(folder)
     session.mkdir(parents=True, exist_ok=True)
-    for key in ["receipt", "response", "command"]:
+    for key in ["receipt", "response", "command", "performance"]:
         (session / (key + ".json")).unlink(missing_ok=True)
     log = session / "godot.log"
     if asset_root is None:
@@ -41,6 +42,13 @@ def launch(folder, session, testing=False, headless=False, asset_root=None):
     try:
         receipt = wait_file(session / "receipt.json",
                             lambda r: r["pid"] == proc.pid and r["version"] >= data["version"], proc, 75)
+        if not headless:
+            try:
+                subprocess.Popen([sys.executable, ROOT / "performance.py", session, str(proc.pid), receipt["device"]],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+            except OSError as exc:
+                receipt["warning"] = f"无法启动性能采样：{exc}"
         return proc, receipt
     except Exception:
         if proc.poll() is None:

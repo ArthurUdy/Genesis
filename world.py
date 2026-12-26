@@ -35,14 +35,15 @@ def parse_args(argv):
         "worlds":"列出世界", "show":"查询对象和版本", "history":"操作记录",
         "plain":"重置为平原", "sample":"重建示例", "undo":"撤销", "redo":"重做",
         "meadow":"铺设写实草地和混合植被",
-        "save":"保存", "status":"检查窗口回执", "close":"关闭窗口", "serve":"启动本机 Ollama",
+        "save":"保存", "status":"检查窗口、帧率和 CPU/GPU 占用率", "close":"关闭窗口", "serve":"启动本机 Ollama",
         "test":"隔离世界自动验收", "demo":"有窗口双流程验收"
     }.items():
         sub.add_parser(key, help=desc)
     sub.add_parser("restore", help="校验快照并恢复到新世界").add_argument("path", type=Path)
     sub.add_parser("snapshot", help="归档快照").add_argument("--milestone", action="store_true")
     sub.add_parser("capture", help="窗口截图").add_argument("--view", default="current",
-        choices=["current","front","inside","overview","bench","garden","plain"])
+        choices=["current","hud","front","inside","overview","bench","garden","plain"],
+        help="hud 保留当前画面的操作提示和性能读数")
     sub.add_parser("apply", help="运行本地 JSON 操作数组").add_argument("path", type=Path)
     for kind in ("house", "edit", "road", "bench", "select", "remove"):
         child = sub.add_parser(kind, help="参数化操作 " + kind, allow_abbrev=False)

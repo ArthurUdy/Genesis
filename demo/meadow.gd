@@ -3,7 +3,11 @@ extends Node3D
 var builder = preload("res://build.gd").new()
 var player = CharacterBody3D.new()
 var camera = Camera3D.new()
+var ui = CanvasLayer.new()
 var status = Label.new()
+var metrics = Label.new()
+var cpu_percent = null
+var gpu_percent = null
 var flying = false
 var world_file = ""
 var session = ""
@@ -60,23 +64,62 @@ func home():
 	camera.rotation = Vector3(.106,0,0)
 
 func setup_ui():
-	var ui = CanvasLayer.new()
 	add_child(ui)
 	ui.add_child(status)
-	status.position = Vector2(22,22)
 	var font = SystemFont.new()
 	font.font_names = PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","Segoe UI"])
 	status.add_theme_font_override("font",font)
-	status.add_theme_font_size_override("font_size",17)
+	ui.add_child(metrics)
+	var mono = SystemFont.new()
+	mono.font_names = PackedStringArray(["Consolas","Courier New"])
+	metrics.add_theme_font_override("font",mono)
+	metrics.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	metrics.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	metrics.offset_right = -22
+	metrics.offset_top = 22
+	metrics.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	metrics.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var style = StyleBoxFlat.new()
 	style.bg_color = Color(.025,.075,.075,.8)
 	style.set_content_margin_all(12)
 	style.set_corner_radius_all(6)
-	status.add_theme_stylebox_override("normal",style)
+	for label in [status,metrics]:
+		label.add_theme_stylebox_override("normal",style)
+		label.add_theme_font_size_override("font_size",17)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	metrics.custom_minimum_size = Vector2(0,status.get_line_height()+24)
+	update_metrics()
+	get_viewport().size_changed.connect(layout_ui)
+	var timer = Timer.new()
+	timer.wait_time = 1.0
+	timer.timeout.connect(update_metrics)
+	ui.add_child(timer)
+	timer.start()
+
+func layout_ui():
+	var width = get_viewport().get_visible_rect().size.x
+	status.position = Vector2(22,22)
+	if status.get_minimum_size().x + metrics.get_minimum_size().x + 66 > width:
+		status.position.y = metrics.position.y + metrics.size.y + 10
+
+func percent(value):
+	return "  --" if value == null else "%3d%%" % value
+
+func update_metrics():
+	cpu_percent = null
+	gpu_percent = null
+	var path = session.path_join("performance.json")
+	if FileAccess.file_exists(path):
+		var sample = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if sample is Dictionary and sample.get("pid") == OS.get_process_id() and abs(Time.get_unix_time_from_system()-sample.get("timestamp",0)) < 4:
+			cpu_percent = sample.get("cpu")
+			gpu_percent = sample.get("gpu")
+	metrics.text = "FPS %3d   CPU %s   GPU %s" % [Engine.get_frames_per_second(),percent(cpu_percent),percent(gpu_percent)]
 
 func update_label():
 	var mode = "飞行 Q/E 升降" if flying else "步行"
 	status.text = "Genesis   ·   v%d   |   %s     WASD 移动    左键环视    Shift 加速    F 切换    R 复位    Esc 释放" % [version,mode]
+	layout_ui()
 
 func write_json(file, data):
 	var path = session.path_join(file)
@@ -98,7 +141,8 @@ func report():
 	var info = {"version":version,"nodes":ids,"changed":changed,"bench":builder.bench_info,
 		"meadow":builder.meadow.stats if builder.meadow else {},
 		"grass":builder.grass_used,"trees":builder.tree_info,"device":RenderingServer.get_video_adapter_name(),
-		"fps":Engine.get_frames_per_second(),"player":[pos.x,pos.y,pos.z],"camera":str(camera.global_transform),
+		"fps":Engine.get_frames_per_second(),"cpu_percent":cpu_percent,"gpu_percent":gpu_percent,
+		"player":[pos.x,pos.y,pos.z],"camera":str(camera.global_transform),
 		"size":str(get_viewport().get_visible_rect().size),"pid":OS.get_process_id()}
 	return info
 
@@ -272,7 +316,7 @@ func command(action):
 			var pair = views[action.view]
 			camera.global_position = pair[0]
 			camera.look_at(pair[1])
-		status.visible = false
+		ui.visible = action.view == "hud"
 		for i in 12:
 			await RenderingServer.frame_post_draw
 		var image = get_viewport().get_texture().get_image()
@@ -280,7 +324,7 @@ func command(action):
 		if image.save_png(path) == OK:
 			result["screenshot"] = path
 		camera.transform = original
-		status.visible = true
+		ui.visible = true
 	result.merge(report())
 	result["id"] = action.id
 	write_json("response.json",result)
