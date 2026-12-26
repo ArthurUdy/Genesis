@@ -9,6 +9,29 @@ cd E:\Genesis
 
 首次打开「宅地」会按 `baseline.json` 建立主宅、东宅、门前路、行道树和木长椅。后续启动读取上次存档。单击窗口捕获鼠标，WASD 行走，Shift 加速，Esc 释放鼠标，F 切换飞行，E 上升，Q 下降，R 返回出生点。主宅在正前方，沿中间小径可进一楼。二楼用飞行视角查看。关闭窗口保存视角，世界在每次编辑成功时已经落盘。
 
+按 `T` 或点击右上角时钟，拖动滑条调整时间，也可以在窗口运行时执行 `.\genesis.cmd time 18:30`。太阳从东边升起，月亮与太阳相对。时间停在所选分钟，正常退出后随视角保存，下次打开同一版本的世界时恢复。
+
+### 画质与加载
+
+默认 `play` 以 1920 × 1080 打开窗口，优先使用 **DLSS 超分＋帧生成＋Reflex**，关闭路径追踪。引擎在前台最多渲染 60 FPS，失去焦点后上限为 15 FPS。RTX 4060 在宅地实测约 60 渲染帧/秒，开启帧生成后屏幕中央区域约每秒更新 120 次。[测试条件与 4K 对照](docs/宅地渲染与加载验收.md)
+
+加载屏完成当前视角的植被与首帧预热后淡出。近景保留三维模型，远景树木和花丛使用从模型正面、侧面、上方预渲染的贴图。远草逐渐淡出到约 98 米。
+
+有窗口运行时，Godot 在本机 `user://` 缓存长椅、树木和草地模型，按素材内容、引擎版本和导入规则复用。`status --json` 的 `model_cache` 中，`built` 表示新建，`hit` 表示命中。`load_ms` 从场景初始化计到可操作，启动引擎的时间另计。
+
+新机器先执行 `.\init.cmd` 完成基础安装，再用 `.\init.cmd --rtx` 安装支持 DLSS 的引擎。仅安装标准 Godot 时，`play` 自动使用原生画质。显卡支持超分但缺少帧生成或 Reflex 时，默认使用 `dlss`。切换模式时先执行 `.\genesis.cmd close`，再选择一条启动命令。[社区 RTX Godot 4.8](https://github.com/bailaiOWO/rtx-godot/releases/tag/rtx-4.8-stable)
+
+| 启动命令 | 渲染方式 |
+| --- | --- |
+| `.\genesis.cmd play --graphics balanced` | 标准 Godot，原生分辨率、2× MSAA |
+| `.\genesis.cmd play --graphics dlss` | 光栅渲染，宽高各按 2/3 渲染后用 DLSS 超分 |
+| `.\genesis.cmd play` 或 `.\genesis.cmd play --graphics dlss-fg` | 光栅渲染，DLSS 超分、帧生成和 Reflex，适用于支持帧生成的 RTX 40 系及以上显卡 |
+| `.\genesis.cmd play --graphics rtx` | 硬件路径追踪，宽高各按 1/2 渲染后用 DLSS 光线重建与超分 |
+
+在 `status --json` 检查实际启用的 `graphics`、`scale_3d`、`frame_generation`、`pathtracing` 和 `fps_limit`。光追模式还会显示 `rt_instances`。设备缺少所需的图形能力时可在 `warning` 查看回退原因。
+
+`dlss-fg` 关闭引擎垂直同步，在两帧之间插入生成帧。右上角的 `Render FPS` 和 `status` 的 `fps` 只统计引擎渲染的帧。帧生成可以改善高刷新率屏幕上的运动流畅度，游戏输入和物理仍按原有频率更新。
+
 ## 从中文开始
 
 在 Codex 直接说“把主宅的屋顶改成绿色，阳台再向外延伸一米”。项目助手约定见 `AGENTS.md`。也可独立使用终端的离线规则。
