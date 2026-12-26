@@ -123,4 +123,6 @@ git remote -v
 
 `test` 启用真实无界面物理引擎，`demo` 另开 1080p 窗口、拍摄并重启。二者均依次建立独立 CLI 与中文规则世界，数据和报告保存在 `worlds`、`runs\<时间>\cli` 与 `runs\<时间>\rules`。`report.json` 记录步骤、ID、版本、断言、回执、快照及截图路径。人工检查 `before.png`、`after.png`、`inside.png`、`bench.png`、`two-houses.png`。模型和语音使用上面的独立复测命令。进度见 `docs/第一版验收.md`。
 
-当前使用本地 Git `main`。将来明确决定接入 GitHub 时，在自己的账户创建空白私有仓库，检查 `git ls-files`，再通过 GitHub CLI 已有登录或 SSH 添加 `origin` 并推送 `main`。远端只接收已审核的源码与基线，世界和资产依靠本地快照保留。
+本机「宅地」v2 已启用写实树木和草地。窗口右上角每秒更新帧率、整机 CPU 和渲染显卡占用率。`.\genesis.cmd capture --view hud` 可保留读数，`--view garden` 可查看花草近景。[实机对照、素材要求和验收结果](docs/宅地植被与性能验收.md)
+
+项目使用 [GitHub 私有仓库的 main 分支](https://github.com/ArthurUdy/Genesis)。仓库保留源码、基线、素材清单和验收记录。要在另一台机器重现本机宅地，请复制包含世界数据和 GLB 的里程碑快照，按上面的步骤恢复到新世界。
