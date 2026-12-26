@@ -84,7 +84,7 @@ def local_api(route, body=None, timeout=120):
 CFG = read(ROOT / "config.example.json")
 if (ROOT / "local.json").exists():
     CFG.update(read(ROOT / "local.json"))
-for key in ("assets", "backups", "worlds", "godot", "blender", "ollama", "whisper"):
+for key in ("assets", "backups", "worlds", "godot", "rtx", "blender", "ollama", "whisper"):
     CFG[key] = (ROOT / CFG[key]).resolve()
 ASSETS = CFG["assets"]
 RUNS = ROOT / "runs"

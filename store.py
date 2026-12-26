@@ -62,7 +62,7 @@ def snapshot(folder, tag="manual"):
     temp = Path(tempfile.mkdtemp(dir=base))
     shutil.copyfile(folder / "world.json", temp / "world.json")
     sources = [*ROOT.glob("*.py"), *ROOT.glob("*.cmd"), *ROOT.glob("demo/*.gd*"),
-               *ROOT.glob("demo/*.tscn"), ROOT / "demo/project.godot", ROOT / "baseline.json",
+               *ROOT.glob("demo/*.tscn"), ROOT / "demo/project.godot", ROOT / "demo/wallpaper.jpg", ROOT / "baseline.json",
                ROOT / "config.example.json", ROOT / "asset-manifest.json"]
     for path in sources:
         if path.is_file():

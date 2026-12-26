@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import patch
 
-from common import ASSETS, ROOT, RUNS, atomic, lock, sha
+from common import ASSETS, CFG, ROOT, RUNS, atomic, lock, sha
 import assets
 import runtime
 import store
@@ -101,6 +102,40 @@ def check_physics(session):
     return probe
 
 
+def check_daylight(session, initial, window):
+    samples = {}
+    for minutes in (0, 360, 720, 1080, 1439):
+        state = runtime.command(session, "time", minutes=minutes)
+        label = f"{minutes // 60:02d}:{minutes % 60:02d}"
+        require(state["time"] == label and state["version"] == initial["version"], "时钟或世界版本异常")
+        require(all(abs(a+b) < .001 for a,b in zip(state["sun"], state["moon"])), "日月位置不同步")
+        samples[label] = state["sun"]
+        if window and minutes == 0:
+            shot(session, "night", "current")
+    require(samples["00:00"][1] < 0 < samples["12:00"][1], "昼夜高度错误")
+    require(samples["06:00"][0] > .99 and samples["18:00"][0] < -.99, "日出日落方位错误")
+    hour, minute = map(int, initial["time"].split(":"))
+    runtime.command(session, "time", minutes=hour*60+minute)
+    return samples
+
+
+def check_dlss(folder, session, mode=None):
+    proc, _ = runtime.launch(folder, session, testing=True, graphics=mode)
+    try:
+        state = runtime.command(session, "status")
+        requested = mode or "dlss-fg"
+        require(not state["pathtracing"], "DLSS 光栅模式误开了路径追踪")
+        require(state["graphics"] in ("balanced", "dlss", requested), "DLSS 模式异常")
+        require(state["frame_generation"] == (state["graphics"] == "dlss-fg"), "帧生成状态异常")
+        if state["graphics"] != requested:
+            require(state.get("warning"), "图形模式回退缺少原因")
+        if state["graphics"] != "balanced":
+            require(abs(state["scale_3d"] - 2 / 3) < .001, "DLSS 超分比例异常")
+        return state
+    finally:
+        stop(proc, session)
+
+
 def reject_cases(folder, session):
     name = folder.name
     path = folder / "world.json"
@@ -149,6 +184,7 @@ def check_trees(name, session, proc, previous, window):
         require(receipt["trees"]["loaded"] == (0 if command == "undo" else 28), "树木热更新失败")
     require(receipt["trees"]["models"] == 25 and receipt["trees"]["woodland"] > 0, "远景或树种缺失")
     if window:
+        require(receipt["trees"]["impostors"] == 3, "远景树贴图缺失")
         shot(session,"trees","overview")
         shot(session,"trees-current","current")
     return updated
@@ -174,6 +210,7 @@ def check_meadow(name, session, proc, previous, window):
             require(cover["surfaces"] == 3 and cover["border_plants"] > 0 and cover["local_plants"] > 0,
                     "地表或花草未加载")
     if window:
+        require(cover["impostors"] >= cover["species_groups"] and cover["field_radius"] >= 90, "远景花草缺失")
         shot(session,"garden","garden")
         shot(session,"garden-overview","overview")
     return result
@@ -183,7 +220,7 @@ def pipeline(base, name, chinese, window):
     session = base / ("rules" if chinese else "cli")
     folder = store.directory(name)
     cli(name,"new")
-    proc, initial = runtime.launch(folder,session,True,not window)
+    proc, initial = runtime.launch(folder,session,True,not window,graphics="balanced")
     steps, saved = [], {}
     report = dict(world=name, initial=initial, steps=steps)
     try:
@@ -216,8 +253,12 @@ def pipeline(base, name, chinese, window):
             steps.append(item)
             atomic(session / "report.json",report)
         report["physics"] = check_physics(session)
+        report["daylight"] = check_daylight(session, report["physics"], window)
+        cli(name,"time","24:00",fail=True)
         if window:
             metrics = runtime.command(session, "status")
+            require(metrics["fps_limit"] == 60 and metrics["graphics"] == "balanced", "原生图形模式异常")
+            require(not metrics["frame_generation"] and not metrics["pathtracing"], "原生图形特性异常")
             require(metrics["fps"] > 0, "帧率读数缺失")
             for field in ("cpu_percent", "gpu_percent"):
                 value = metrics[field]
@@ -249,13 +290,28 @@ def pipeline(base, name, chinese, window):
             report["meadow"] = edited["objects"]["land"]["meadow_asset"]
     finally:
         stop(proc,session)
-    reopened, receipt = runtime.launch(folder,session / "reopened",True,not window)
+    reopened, receipt = runtime.launch(folder,session / "reopened",True,not window,graphics="balanced")
     try:
         require(cli(name,"show")["objects"] == edited["objects"] and receipt["bench"]["loaded"]
                 and set(receipt["nodes"]) == set(edited["objects"]), "重启不一致")
         report["reopened"] = receipt
+        if window:
+            require(receipt["model_cache"].get("bench.glb") == "hit", "长椅缓存未复用")
+            if "meadow" in report:
+                require(receipt["model_cache"].get("meadow.glb") == "hit" and
+                        receipt["meadow"]["field_plants"] > 0, "草地缓存或进场预加载失败")
+            if "trees" in report:
+                require(receipt["model_cache"].get("trees.glb") == "hit", "树木缓存未复用")
     finally:
         stop(reopened,session / "reopened")
+    if window and not chinese:
+        report["default_graphics"] = check_dlss(folder, session / "default")
+        if CFG["rtx"].is_file():
+            report["dlss"] = check_dlss(folder, session / "dlss", "dlss")
+        with patch.dict(CFG, rtx=session / "missing-rtx.exe"):
+            fallback = check_dlss(folder, session / "standard-only")
+            require(fallback["graphics"] == "balanced", "缺少 RTX 引擎时应回退到原生模式")
+            report["standard_only"] = fallback
     snap = cli(name,"snapshot","--milestone")["path"]
     restored = store.directory(name + "-restore")
     restored_state = cli(restored.name,"restore",snap)

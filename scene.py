@@ -5,6 +5,18 @@ import assets
 
 FRONT = {"south": (0, 1), "east": (1, 0), "north": (0, -1), "west": (-1, 0)}
 ROOFS = ["slate", "red", "green"]
+# Launch preferences are independent of versioned world objects.
+GRAPHICS_MODES = ("balanced", "dlss", "dlss-fg", "rtx")
+DEFAULT_GRAPHICS = "dlss-fg"
+
+
+def clock_minutes(value):
+    if not re.fullmatch(r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9]", value):
+        raise ValueError("时间格式为 HH:MM，范围 00:00 至 23:59")
+    hour, minute = value.split(":")
+    return int(hour) * 60 + int(minute)
+
+
 FIELDS = {
     "meadow": [],
     "plain": [], "house": ["alias", "x", "z", "floors", "roof", "balcony", "facing"],

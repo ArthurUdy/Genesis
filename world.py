@@ -31,7 +31,7 @@ def parse_args(argv):
     p = Parser(description=__doc__, parents=[global_options], allow_abbrev=False)
     sub = p.add_subparsers(dest="cmd", required=True)
     for key, desc in {
-        "new":"创建空白世界", "play":"启动窗口，首次创建示例宅地", "doctor":"环境诊断",
+        "new":"创建空白世界", "doctor":"环境诊断",
         "worlds":"列出世界", "show":"查询对象和版本", "history":"操作记录",
         "plain":"重置为平原", "sample":"重建示例", "undo":"撤销", "redo":"重做",
         "meadow":"铺设写实草地和混合植被",
@@ -39,6 +39,10 @@ def parse_args(argv):
         "test":"隔离世界自动验收", "demo":"有窗口双流程验收"
     }.items():
         sub.add_parser(key, help=desc)
+    play = sub.add_parser("play", help="启动窗口，首次创建示例宅地")
+    play.add_argument("--graphics", choices=scene.GRAPHICS_MODES,
+                      help=f"默认 {scene.DEFAULT_GRAPHICS} 超分与帧生成，balanced 原生分辨率，dlss 超分，rtx 路径追踪与 DLSS")
+    sub.add_parser("time", help="设置窗口内的时间").add_argument("minutes", type=scene.clock_minutes, metavar="HH:MM")
     sub.add_parser("restore", help="校验快照并恢复到新世界").add_argument("path", type=Path)
     sub.add_parser("snapshot", help="归档快照").add_argument("--milestone", action="store_true")
     sub.add_parser("capture", help="窗口截图").add_argument("--view", default="current",
@@ -169,12 +173,14 @@ def run(args):
     if cmd == "play":
         if not (folder / "world.json").exists():
             store.create(folder, baseline=True)
-        return runtime.play(folder)
-    if cmd in ("status", "capture", "close"):
+        return runtime.play(folder, args.graphics)
+    if cmd in ("status", "capture", "close", "time"):
         if not (live / "receipt.json").exists():
             raise ValueError("请先 play")
         if cmd == "close":
             runtime.command(live, "status", timeout=3)
+        if cmd == "time":
+            return runtime.command(live, cmd, minutes=args.minutes, timeout=8)
         return runtime.command(live, cmd, getattr(args, "view", "current"), 8) or dict(closing=True)
     metadata = {}
     if cmd == "voice":

@@ -10,6 +10,8 @@ import zipfile
 from common import ASSETS, CFG, ROOT, atomic, download, local_api, sha
 
 PACKAGES = {
+    "rtx": ("https://github.com/bailaiOWO/rtx-godot/releases/download/rtx-4.8-stable/rtx-godot_v4.8-stable_win64.zip",
+            "01aa5ffdeb5c33523b17a654781b4e5104cb93229358cb07846f35cfadf2ebb4"),
     "godot": ("https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip",
               "a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001"),
     "blender": ("https://download.blender.org/release/Blender4.5/blender-4.5.9-windows-x64.zip",
@@ -86,9 +88,15 @@ def serve():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--rtx", action="store_true", help="安装可选的社区 RTX Godot 4.8 和 Streamline")
     parser.add_argument("--all", action="store_true", help="安装语音和本地模型")
     parser.add_argument("--cache-qwen", action="store_true", help="从官方仓库校验并缓存便携版模型")
     args = parser.parse_args()
+    if args.rtx:
+        install("rtx")
+        print("RTX 引擎已安装。运行 genesis.cmd play，默认启用 DLSS 超分与帧生成。")
+        if not (args.all or args.cache_qwen):
+            raise SystemExit()
     if args.cache_qwen:
         cache_qwen()
         raise SystemExit()
