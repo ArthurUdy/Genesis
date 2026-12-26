@@ -12,7 +12,73 @@ var bench_info = {}
 var grass_used = false
 var rng = RandomNumberGenerator.new()
 var forest = []
-var forest_batches = []
+var woodland
+var meadow
+var tree_meshes = {}
+var tree_digest = ""
+var tree_info = {}
+
+func load_trees(asset):
+	if tree_digest == asset.sha256:
+		return true
+	var meshes = load_pack("models/trees.glb",asset)
+	if not meshes.has_all(["fir_sapling_medium_a","fir_sapling_medium_b","fir_sapling_medium_c"]):
+		return false
+	tree_meshes = meshes
+	tree_digest = asset.sha256
+	return true
+
+func load_pack(relative,asset):
+	var path = asset_root.path_join(relative)
+	if not FileAccess.file_exists(path) or FileAccess.get_sha256(path) != asset.sha256:
+		return {}
+	var doc = GLTFDocument.new()
+	var state = GLTFState.new()
+	if doc.append_from_file(path,state) != OK:
+		return {}
+	var library = doc.generate_scene(state)
+	if not library:
+		return {}
+	var meshes = {}
+	for model in library.find_children("*","MeshInstance3D",true,false):
+		var mesh = model.mesh
+		for i in mesh.get_surface_count():
+			var mat = mesh.surface_get_material(i)
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+				mat.alpha_scissor_threshold = .27
+				mat.backlight_enabled = true
+				mat.backlight = Color(.18,.23,.09)
+		meshes[str(model.name)] = mesh
+	library.free()
+	return meshes
+
+func batch_instances(parent, mesh, transforms):
+	var batch = MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = mesh
+	batch.instance_count = transforms.size()
+	for j in batch.instance_count:
+		batch.set_instance_transform(j,transforms[j])
+	var instance = MultiMeshInstance3D.new()
+	instance.multimesh = batch
+	parent.add_child(instance)
+	return instance
+
+func natural_grove(positions):
+	# Group by spatial cell as well as shape for frustum culling.
+	var cells = {}
+	var shapes = ["fir_sapling_medium_a","fir_sapling_medium_b","fir_sapling_medium_c"]
+	for p in positions:
+		var shape = posmod(roundi(p.x*13+p.z*31),shapes.size())
+		var cell = Vector3i(floori(p.x/80),shape,floori(p.z/80))
+		if not cells.has(cell):
+			cells[cell] = []
+		var scale_factor = p.y/tree_meshes[shapes[shape]].get_aabb().size.y
+		var rotation = Basis(Vector3.UP,p.x+p.z).scaled(Vector3.ONE*scale_factor)
+		cells[cell].append(Transform3D(rotation,Vector3(p.x,0,p.z)))
+	for cell in cells:
+		batch_instances(woodland,tree_meshes[shapes[cell.y]],cells[cell])
 
 func paint(color):
 	if not palette.has(color):
@@ -73,32 +139,41 @@ func grove(parent, positions):
 		mesh.top_radius = .72 if i == 0 else .035
 		mesh.height = 1
 		mesh.material = paint(["604832","204839","29563e","376749","4b7852"][i])
-		var batch = MultiMesh.new()
-		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.mesh = mesh
-		batch.instance_count = layers[i].size()
-		for j in batch.instance_count:
-			batch.set_instance_transform(j,layers[i][j])
-		var instance = MultiMeshInstance3D.new()
-		instance.multimesh = batch
-		parent.add_child(instance)
-		forest_batches.append([batch,layers[i]])
+		batch_instances(parent,mesh,layers[i])
 
 func clear_build_sites(objects):
-	for j in forest.size():
-		var p = forest[j]
+	var positions = []
+	var models = {}
+	var loaded = 0
+	var expected = 0
+	for road_data in objects.values():
+		if road_data.has("tree_asset"):
+			expected += road_data.tree_positions.size()
+			for tree in get_node(road_data.id).get_meta("models",[]):
+				models[tree] = true
+				loaded += 1
+	for p in forest:
 		var hidden = false
 		for o in objects.values():
 			if o.type == "plain":
 				continue
 			var local = Vector3(p.x-o.position[0],0,p.z-o.position[2]).rotated(Vector3.UP,-ANGLE[o.facing])
-			var margin = 7 if o.type == "house" else 4
+			var margin = 7 if o.type == "house" else (13 if o.has("tree_asset") else 4)
 			if abs(local.x) < o.size[0]/2+margin and abs(local.z) < o.size[2]/2+margin:
 				hidden = true
 				break
-		for layer in forest_batches:
-			var original = layer[1][j]
-			layer[0].set_instance_transform(j,Transform3D(Basis.from_scale(Vector3.ZERO),original.origin) if hidden else original)
+		if not hidden:
+			positions.append(p)
+	for child in woodland.get_children():
+		child.free()
+	if loaded:
+		natural_grove(positions)
+	else:
+		grove(woodland,positions)
+	tree_info = {"requested":expected,"loaded":loaded,"models":models.size(),
+		"woodland":positions.size() if loaded else 0}
+	if meadow:
+		meadow.populate(objects)
 
 func ridge(parent):
 	var noise = FastNoiseLite.new()
@@ -145,9 +220,32 @@ func avenue_tree(parent,p,h):
 		var leaf = mesh_at(parent,crown,p+offset,["648040","497039","537d3d","648843","426b36","50783a"][i])
 		leaf.rotation.z = .3*cos(a)
 
-func landscape(parent, seed_value):
-	rng.seed = int(seed_value)
+func landscape(parent, land):
+	forest.clear()
+	woodland = Node3D.new()
+	meadow = null
+	grass_used = false
+	rng.seed = int(land.seed)
 	var ground = box(parent,Vector3(0,-.1,0),Vector3(1000,.2,1000),"90a85e",true)
+	if land.has("meadow_asset"):
+		var meshes = load_pack("models/meadow.glb",land.meadow_asset)
+		if not meshes.is_empty():
+			meadow = preload("res://vegetation.gd").new()
+			parent.add_child(meadow)
+			meadow.setup(self,ground,meshes,land.seed)
+			grass_used = true
+	if not grass_used:
+		base_grass(ground)
+	ridge(parent)
+	for i in 1150:
+		var a = rng.randf()*TAU
+		var p = Vector3(cos(a),0,sin(a))*rng.randf_range(52,430)
+		if abs(p.z) > 28 and abs(p.x) > 8:
+			p.y = rng.randf_range(5,17)
+			forest.append(p)
+	parent.add_child(woodland)
+
+func base_grass(ground):
 	var mat = ground.material_override
 	var path = asset_root.path_join("textures/aerial_grass_rock.jpg")
 	if FileAccess.file_exists(path):
@@ -166,14 +264,6 @@ func landscape(parent, seed_value):
 		noise.color_ramp.colors = PackedColorArray([Color("819651"),Color("e9dfa0")])
 		mat.albedo_texture = noise
 	mat.uv1_scale = Vector3(140,140,140)
-	ridge(parent)
-	for i in 1150:
-		var a = rng.randf()*TAU
-		var p = Vector3(cos(a),0,sin(a))*rng.randf_range(52,430)
-		if abs(p.z) > 28 and abs(p.x) > 8:
-			p.y = rng.randf_range(5,17)
-			forest.append(p)
-	grove(parent,forest)
 
 func pane(frame, x, y, w):
 	var glass = paint("6a99a7")
@@ -291,9 +381,25 @@ func road(root,o):
 		box(root,Vector3(j*6,.031,0),Vector3(3,.012,.105),"f2d392")
 	var path_length = o.gap-w/2-1.2
 	box(root,Vector3(0,.02,-(w+path_length)/2),Vector3(2.22,.045,path_length),"d1bd9d")
-	for p in o.tree_positions:
+	var natural = o.has("tree_asset") and load_trees(o.tree_asset)
+	var models = []
+	for i in o.tree_positions.size():
+		var p = o.tree_positions[i]
 		var local = root.to_local(Vector3(p[0],0,p[2]))
-		avenue_tree(root,local,6.6+sin(local.x*.57+local.z))
+		if natural and tree_meshes.has(o.tree_instances[i].model):
+			var spec = o.tree_instances[i]
+			var tree = MeshInstance3D.new()
+			tree.mesh = tree_meshes[spec.model]
+			tree.position = local + Vector3.DOWN*.008
+			tree.rotation.y = deg_to_rad(spec.yaw)
+			tree.scale = Vector3.ONE*spec.scale
+			root.add_child(tree)
+			models.append(spec.model)
+			var height = minf(3.4,tree.get_aabb().size.y*spec.scale)
+			solid(root,local+Vector3.UP*height*.5,Vector3(.34,height,.34))
+		else:
+			avenue_tree(root,local,6.6+sin(local.x*.57+local.z))
+	root.set_meta("models",models)
 
 func bench(root, o):
 	var path = asset_root.path_join("models/bench.glb")
@@ -326,7 +432,7 @@ func build(o):
 	root.position = Vector3(o.position[0],o.position[1],o.position[2])
 	root.rotation.y = ANGLE[o.facing]
 	match o.type:
-		"plain": landscape(root,o.seed)
+		"plain": landscape(root,o)
 		"house": house(root,o)
 		"road": road(root,o)
 		"bench": bench(root,o)

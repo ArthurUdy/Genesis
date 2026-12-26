@@ -5,7 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-from common import ROOT, RUNS, atomic, lock, sha
+from common import ASSETS, ROOT, RUNS, atomic, lock, sha
+import assets
 import runtime
 import store
 
@@ -129,6 +130,55 @@ def reject_cases(folder, session):
     return failures
 
 
+def check_trees(name, session, proc, previous, window):
+    args = ["road","--target","house-0001","--planting","natural","--expect",str(previous["version"])]
+    preview = cli(name,*args,"--preview")
+    result = cli(name,*args,"--request","natural-trees")
+    road = result["objects"]["road-0002"]
+    require(preview["objects"] == result["objects"], "树木预览与实景布局不一致")
+    models = {entry["model"] for entry in road["tree_instances"]}
+    require(len(road["tree_positions"]) == 28 and len(models) == 25, "写实树木数量或变体错误")
+    require(len({z for x,_,z in road["tree_positions"]}) > 10, "路边树木未错落分布")
+    initial = runtime.wait_file(session/"receipt.json",lambda r:r["version"] == result["version"],proc)
+    require(initial["trees"]["loaded"] == 28 and initial["changed"] == ["road-0002"], "写实树木加载失败")
+    for command in ["undo","redo"]:
+        updated = cli(name,command)
+        expected = previous if command == "undo" else result
+        require(updated["objects"] == expected["objects"], "树木撤销或重做不一致")
+        receipt = runtime.wait_file(session/"receipt.json",lambda r:r["version"] == updated["version"],proc)
+        require(receipt["trees"]["loaded"] == (0 if command == "undo" else 28), "树木热更新失败")
+    require(receipt["trees"]["models"] == 25 and receipt["trees"]["woodland"] > 0, "远景或树种缺失")
+    if window:
+        shot(session,"trees","overview")
+        shot(session,"trees-current","current")
+    return updated
+
+
+def check_meadow(name, session, proc, previous, window):
+    args = ["meadow","--expect",str(previous["version"])]
+    preview = cli(name,*args,"--preview")
+    result = cli(name,*args,"--request","meadow")
+    require(preview["objects"] == result["objects"] and previous["selected"] == result["selected"],
+            "草地预览或选中对象错误")
+    changed = [k for k,v in previous["objects"].items() if result["objects"][k] != v]
+    require(changed == ["land"], "铺设草地影响其他对象")
+    for action in ["apply","undo","redo"]:
+        if action != "apply":
+            result = cli(name,action)
+        receipt = runtime.wait_file(session/"receipt.json",lambda r:r["version"] == result["version"],proc)
+        require(receipt["changed"] == ["land"], "草地热更新影响其他对象")
+        if action == "undo":
+            require(not receipt["meadow"] and result["objects"] == previous["objects"], "草地撤销错误")
+        else:
+            cover = receipt["meadow"]
+            require(cover["surfaces"] == 3 and cover["border_plants"] > 0 and cover["local_plants"] > 0,
+                    "地表或花草未加载")
+    if window:
+        shot(session,"garden","garden")
+        shot(session,"garden-overview","overview")
+    return result
+
+
 def pipeline(base, name, chinese, window):
     session = base / ("rules" if chinese else "cli")
     folder = store.directory(name)
@@ -182,6 +232,12 @@ def pipeline(base, name, chinese, window):
         if window:
             report["overview"] = shot(session,"two-houses","overview")
         report["rejections"] = reject_cases(folder,session)
+        if not chinese and (ASSETS / assets.TREE_PACK).exists():
+            edited = check_trees(name,session,proc,edited,window)
+            report["trees"] = edited["objects"]["road-0002"]["tree_asset"]
+        if not chinese and (ASSETS / assets.MEADOW_PACK).exists():
+            edited = check_meadow(name,session,proc,edited,window)
+            report["meadow"] = edited["objects"]["land"]["meadow_asset"]
     finally:
         stop(proc,session)
     reopened, receipt = runtime.launch(folder,session / "reopened",True,not window)
@@ -199,6 +255,10 @@ def pipeline(base, name, chinese, window):
     check, receipt = runtime.launch(restored,session / "restored",True,True)
     stop(check,session / "restored")
     require(receipt["bench"]["loaded"] and receipt["version"] == edited["version"], "恢复后无法加载资产")
+    if "trees" in report:
+        require(receipt["trees"]["loaded"] == 28, "恢复后树木丢失")
+    if "meadow" in report:
+        require(receipt["meadow"]["surfaces"] == 3, "恢复后草地丢失")
     report.update(snapshot=snap, restored=str(restored))
     missing = session / "missing"
     missing.mkdir()

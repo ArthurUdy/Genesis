@@ -73,7 +73,16 @@ def snapshot(folder, tag="manual"):
     catalog = read(local) if local.is_file() else assets.catalog()
     atomic(temp / "assets.json", catalog)
     # Include the exact GLB, even if a future Blender export changes its bytes.
-    for key, relative in (("bench", "models/bench.glb"), (assets.GRASS, "textures/aerial_grass_rock.jpg")):
+    files = {"bench": "models/bench.glb", assets.GRASS: "textures/aerial_grass_rock.jpg"}
+    for key, field, relative in (("trees","tree_asset",assets.TREE_PACK),
+                                 ("meadow","meadow_asset",assets.MEADOW_PACK)):
+        digests = {obj[field]["sha256"] for state in [data["state"], *data["undo"], *data["redo"]]
+                   for obj in state["objects"].values() if field in obj}
+        if digests:
+            if digests != {catalog.get(key, {}).get("sha256")}:
+                raise ValueError("快照需要的素材包版本与清单不符 " + key)
+            files[key] = relative
+    for key, relative in files.items():
         ref = catalog.get(key)
         if not ref:
             continue
@@ -81,6 +90,8 @@ def snapshot(folder, tag="manual"):
             raise ValueError("资产清单路径与生成器不匹配")
         source = (local.parent if local.is_file() else ASSETS) / relative
         if not source.is_file() or sha(source) != ref["sha256"]:
+            if key in ("trees", "meadow"):
+                raise ValueError("素材包丢失或已损坏 " + key)
             continue
         dest_file = temp / "assets" / relative
         dest_file.parent.mkdir(parents=True, exist_ok=True)
@@ -107,7 +118,7 @@ def restore(src, folder):
         raise ValueError("快照版本不一致")
     with lock(folder / "write.lock"):
         ensure_new(folder)
-        for key in ("models/bench.glb", "textures/aerial_grass_rock.jpg"):
+        for key in ("models/bench.glb", "textures/aerial_grass_rock.jpg", assets.TREE_PACK, assets.MEADOW_PACK):
             if "assets/" + key in info["files"]:
                 atomic(folder / "assets" / key, (src / "assets" / key).read_bytes())
         atomic(folder / "assets/manifest.json", (src / "assets.json").read_bytes())

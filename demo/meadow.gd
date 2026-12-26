@@ -96,7 +96,8 @@ func report():
 		ids[key] = str(roots[key].get_instance_id())
 	var pos = player.position
 	var info = {"version":version,"nodes":ids,"changed":changed,"bench":builder.bench_info,
-		"grass":builder.grass_used,"device":RenderingServer.get_video_adapter_name(),
+		"meadow":builder.meadow.stats if builder.meadow else {},
+		"grass":builder.grass_used,"trees":builder.tree_info,"device":RenderingServer.get_video_adapter_name(),
 		"fps":Engine.get_frames_per_second(),"player":[pos.x,pos.y,pos.z],"camera":str(camera.global_transform),
 		"size":str(get_viewport().get_visible_rect().size),"pid":OS.get_process_id()}
 	return info
@@ -265,6 +266,7 @@ func command(action):
 			"inside":[Vector3(-2.7,1.81,-2.68),Vector3(.85,1.48,4.6)],
 			"overview":[Vector3(22,24,37),Vector3(3,0,6)],
 			"bench":[Vector3(1.15,1.43,7.65),Vector3(2.44,.84,4.88)],
+			"garden":[Vector3(-.78,.65,10.17),Vector3(-4.12,.43,7.9)],
 			"plain":[Vector3(0,14,25),Vector3(0,3,-32)]}
 		if action.view in views:
 			var pair = views[action.view]

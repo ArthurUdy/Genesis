@@ -9,6 +9,8 @@ from common import ASSETS, CFG, ROOT, atomic, download, lock, read, sha
 
 CATALOG = ASSETS / "manifest.json"
 GRASS = "aerial_grass_rock"
+TREE_PACK = "models/trees.glb"
+MEADOW_PACK = "models/meadow.glb"
 
 
 def catalog():
@@ -30,6 +32,21 @@ def verify(key):
     path = (ASSETS / entry["path"]).resolve()
     if not path.is_relative_to(ASSETS) or not path.is_file() or sha(path) != entry["sha256"]:
         raise ValueError(f"资产 {key} 缺失或损坏，请运行 init.cmd 或 asset fetch {key}")
+    return entry
+
+
+def pack_reference(folder, key):
+    relative = {"trees": TREE_PACK, "meadow": MEADOW_PACK}[key]
+    private = folder / "assets"
+    if private.is_dir():
+        entry = read(private / "manifest.json").get(key)
+        path = private / relative
+        if not entry or not path.is_file() or sha(path) != entry["sha256"]:
+            raise ValueError("该世界的独立素材库缺少素材包 " + key)
+    else:
+        entry = verify(key)
+    if entry["path"] != relative:
+        raise ValueError("素材包路径与清单不符 " + key)
     return entry
 
 
